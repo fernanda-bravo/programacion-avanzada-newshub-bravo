@@ -39,34 +39,36 @@ class BioBioChileSource(NewsSource):
         noticias = []
         try:
             async with httpx.AsyncClient() as client:
-                # 1. Hacemos la petición a la API
                 response = await client.get(url)
                 response.raise_for_status()
                 data = response.json()
                 
-                # 2. Extraemos la lista (tolerante a múltiples formatos de Bío Bío)
+                # --- EL EXTRACTOR A PRUEBA DE BALAS ---
+                items = []
                 if isinstance(data, list):
                     items = data
-                else:
-                    # Buscamos en 'noticias', 'posts', 'data', etc.
-                    items = data.get('noticias') or data.get('posts') or data.get('data') or data.get('items') or []
+                elif isinstance(data, dict):
+                    # Escanea todo el JSON buscando automáticamente la caja que contenga las noticias
+                    for valor in data.values():
+                        # Si es una lista, y adentro tiene diccionarios, es nuestra lista de noticias
+                        if isinstance(valor, list) and len(valor) > 0 and isinstance(valor[0], dict):
+                            if len(valor) > len(items):
+                                items = valor
                 
-                # 3. Limitamos a 15 noticias y limpiamos el HTML
                 for item in items[:15]:
-                    # 4. Buscamos el contenido usando los nombres de Portada o Buscador
-                    contenido_crudo = item.get('post_content') or item.get('content') or item.get('contenido') or ''
+                    # Usamos las llaves EXACTAS que descubrimos en tu terminal
+                    contenido_crudo = item.get('post_content') or item.get('resumen_de_ia') or item.get('extracto') or ''
                     contenido_limpio = re.sub(r'<[^>]+>', ' ', contenido_crudo).strip()
-                    
-                    if not contenido_limpio:
-                        contenido_limpio = item.get('post_excerpt') or item.get('excerpt') or item.get('resumen') or ''
+
+                    # Si Bío Bío no manda ID, usamos la URL como ID único para que tus Favoritos funcionen
+                    id_seguro = str(item.get('ID') or item.get('id') or item.get('post_URL_https') or 'N/A')
 
                     noticias.append(Noticia(
-                        # Hacemos lo mismo con los campos del modelo
-                        id=str(item.get('ID') or item.get('id') or 'N/A'),
-                        titulo=item.get('post_title') or item.get('title') or item.get('titulo') or 'Sin título',
-                        url=item.get('post_URL_https') or item.get('url') or item.get('link') or '',
-                        contenido=contenido_limpio, 
-                        fecha=item.get('post_date') or item.get('date') or item.get('fecha') or ''
+                        id=id_seguro,
+                        titulo=item.get('post_title') or item.get('titulo_html') or item.get('title') or 'Sin título',
+                        url=item.get('post_URL_https') or item.get('url') or '',
+                        contenido=contenido_limpio or 'Sin descripción', 
+                        fecha=item.get('post_date') or item.get('raw_post_date') or ''
                     ))
         except Exception as e:
             raise NewsAPIError(f"Error al conectar con BioBio: {str(e)}")
