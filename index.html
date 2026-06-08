@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NewsHub & AI Chat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 flex h-screen overflow-hidden">
+
+    <main class="flex-1 p-8 overflow-y-auto">
+        <header class="flex justify-between items-center mb-8">
+            <h1 class="text-3xl font-bold text-slate-800">NewsHub 📰</h1>
+            
+            <div class="flex gap-2">
+                <button id="btn-favoritos" class="bg-yellow-500 text-white px-4 py-2 rounded-lg hover:bg-yellow-600 transition-colors shadow-sm">
+                    ⭐ Mis Favoritos
+                </button>
+                <input type="text" id="search-input" placeholder="Buscar noticias..." class="border border-slate-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <button id="btn-search" class="bg-slate-800 text-white px-4 py-2 rounded-lg hover:bg-slate-700 shadow-sm">Buscar</button>
+            </div>
+        </header>
+
+        <div id="news-container" class="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-8">
+            <p class="text-slate-500">Cargando noticias...</p>
+        </div>
+
+        <div id="paginacion-container" class="flex justify-center items-center gap-4">
+            <button id="btn-prev" class="px-4 py-2 bg-slate-200 rounded disabled:opacity-50">Anterior</button>
+            <span id="page-indicator" class="py-2 font-medium">Página 1</span>
+            <button id="btn-next" class="px-4 py-2 bg-slate-200 rounded">Siguiente</button>
+        </div>
+    </main>
+
+    <aside class="w-[400px] bg-white border-l border-slate-200 flex flex-col shadow-xl">
+        <div class="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+            <h2 class="text-lg font-bold text-slate-800">🤖 AI Chat</h2>
+            <button id="btn-clear" class="text-sm text-red-500 hover:text-red-700 font-medium">Limpiar</button>
+        </div>
+        
+        <div class="p-4 border-b border-slate-100">
+            <label class="text-xs font-semibold text-slate-500 uppercase">Modelo a usar</label>
+            <select id="model-selector" class="w-full mt-1 border border-slate-300 rounded p-2 text-sm">
+                <option value="openrouter/auto">Auto (Balanceado)</option>
+                <option value="meta-llama/llama-3-8b-instruct:free">Meta Llama 3 (Gratis)</option>
+                <option value="google/gemma-7b-it:free">Google Gemma 7B (Gratis)</option>
+                <option value="microsoft/phi-3-mini-128k-instruct:free">Microsoft Phi-3 (Gratis)</option>
+            </select>
+        </div>
+
+        <div id="chat-history" class="flex-1 p-4 overflow-y-auto flex flex-col gap-4">
+            <div class="bg-blue-50 p-3 rounded-lg text-sm text-slate-700 self-start">
+                ¡Hola! Selecciona el checkbox de las noticias y pregúntame lo que quieras sobre ellas.
+            </div>
+        </div>
+
+        <div class="p-4 border-t border-slate-100 bg-slate-50">
+            <textarea id="chat-input" rows="2" class="w-full border border-slate-300 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Escribe tu mensaje..."></textarea>
+            <button id="btn-send" class="w-full mt-2 bg-blue-600 text-white font-medium py-2 rounded-lg hover:bg-blue-700 transition-colors flex justify-center items-center gap-2">
+                <span>Enviar</span>
+            </button>
+        </div>
+    </aside>
+
+    <script>
+        // Todo el código JS se ejecuta SOLO cuando el HTML está 100% cargado
+        document.addEventListener('DOMContentLoaded', () => {
+            const API_BASE = "/api";
+            let offsetActual = 0;
+            let busquedaActual = "";
+
+            // Elementos Noticias
+            const container = document.getElementById('news-container');
+            const btnPrev = document.getElementById('btn-prev');
+            const btnNext = document.getElementById('btn-next');
+            const pageIndicator = document.getElementById('page-indicator');
+            const searchInput = document.getElementById('search-input');
+            const btnSearch = document.getElementById('btn-search');
+
+            // Elementos Chat
+            const chatHistory = document.getElementById('chat-history');
+            const chatInput = document.getElementById('chat-input');
+            const btnSend = document.getElementById('btn-send');
+            const btnClear = document.getElementById('btn-clear');
+            const modelSelector = document.getElementById('model-selector');
+
+            // --- LÓGICA NOTICIAS ---
+            let favoritos = JSON.parse(localStorage.getItem('mis_favoritos')) || [];
+            let viendoFavoritos = false;
+            let noticiasActuales = []; // Guarda las noticias en pantalla para poder guardarlas
+            const btnFavoritos = document.getElementById('btn-favoritos');
+            const paginacionContainer = document.getElementById('paginacion-container');
+
+            async function cargarNoticias() {
+                container.innerHTML = '<p class="text-slate-500 col-span-2 text-center py-8">⏳ Cargando noticias...</p>';
+                try {
+                    let url = busquedaActual 
+                        ? `${API_BASE}/noticias/buscar?q=${busquedaActual}&offset=${offsetActual}`
+                        : `${API_BASE}/noticias/nacional?offset=${offsetActual}`;
+
+                    const response = await fetch(url);
+                    const noticias = await response.json();
+                    renderizarTarjetas(noticias);
+                    actualizarPaginacion();
+                } catch (error) {
+                    container.innerHTML = `<p class="text-red-500 col-span-2 text-center py-8">❌ Error al cargar: ${error.message}</p>`;
+                }
+            }
+
+            // Función global para guardar o eliminar de favoritos
+            window.toggleFavorito = function(id) {
+                const index = favoritos.findIndex(f => f.id === id);
+                if (index > -1) {
+                    favoritos.splice(index, 1); // Si ya estaba, lo quitamos
+                } else {
+                    const noticiaAGuardar = noticiasActuales.find(n => n.id === id);
+                    if (noticiaAGuardar) favoritos.push(noticiaAGuardar); // Si no estaba, lo agregamos
+                }
+                
+                // Guardamos en la memoria del navegador
+                localStorage.setItem('mis_favoritos', JSON.stringify(favoritos));
+                
+                // Recargamos la vista actual
+                if (viendoFavoritos) {
+                    renderizarTarjetas(favoritos);
+                } else {
+                    renderizarTarjetas(noticiasActuales);
+                }
+            };
+
+            function renderizarTarjetas(noticias) {
+                noticiasActuales = noticias; // Actualizamos el estado global
+                container.innerHTML = ""; 
+                
+                if (noticias.length === 0) {
+                    const mensaje = viendoFavoritos ? 'No tienes noticias guardadas en favoritos.' : 'No se encontraron noticias.';
+                    container.innerHTML = `<p class="text-slate-500 col-span-2 text-center py-8">${mensaje}</p>`;
+                    return;
+                }
+
+                noticias.forEach(noticia => {
+                    const esFavorito = favoritos.some(f => f.id === noticia.id);
+                    const btnFavText = esFavorito ? '⭐ Guardado' : '☆ Guardar';
+                    const btnFavStyle = esFavorito ? 'bg-yellow-100 text-yellow-700 border-yellow-300' : 'bg-slate-100 text-slate-600 border-slate-200';
+
+                    const card = document.createElement('div');
+                    card.className = "bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between";
+                    card.innerHTML = `
+                        <div class="flex items-start gap-4">
+                            <input type="checkbox" class="news-cb mt-1 w-5 h-5 text-blue-600 rounded" 
+                                   data-titulo="${noticia.titulo}" data-contenido="${noticia.contenido}">
+                            <div class="flex-1">
+                                <span class="text-xs font-bold text-blue-600 uppercase">${noticia.fecha}</span>
+                                <h3 class="text-lg font-bold text-slate-800 mt-1 mb-2">${noticia.titulo}</h3>
+                                <p class="text-sm text-slate-600 line-clamp-3 mb-4">${noticia.contenido || 'Sin descripción.'}</p>
+                            </div>
+                        </div>
+                        <div class="flex justify-between items-center mt-4 pl-9">
+                            <button onclick="toggleFavorito('${noticia.id}')" class="text-xs px-3 py-1.5 border rounded-lg font-medium transition-colors hover:opacity-80 ${btnFavStyle}">
+                                ${btnFavText}
+                            </button>
+                            <a href="${noticia.url}" target="_blank" class="text-sm text-blue-500 font-medium">Leer más ↗</a>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            }
+
+            // Alternar vista entre Feed Normal y Favoritos
+            btnFavoritos.addEventListener('click', () => {
+                viendoFavoritos = !viendoFavoritos;
+                if (viendoFavoritos) {
+                    btnFavoritos.innerHTML = '📰 Volver a Noticias';
+                    btnFavoritos.className = "bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shadow-sm";
+                    paginacionContainer.style.display = 'none'; // Ocultamos paginación
+                    renderizarTarjetas(favoritos);
+                } else {
+                    btnFavoritos.innerHTML = '⭐ Mis Favoritos';
+                    btnFavoritos.className = "bg-yellow-500 text-white px-4 py-2 rounded-lg hover:bg-yellow-600 transition-colors shadow-sm";
+                    paginacionContainer.style.display = 'flex'; // Mostramos paginación
+                    cargarNoticias(); // Volvemos al feed normal
+                }
+            });
+
+            function actualizarPaginacion() {
+                const paginaActual = (offsetActual / 15) + 1;
+                pageIndicator.innerText = `Página ${paginaActual}`;
+                btnPrev.disabled = offsetActual === 0;
+            }
+
+            btnNext.addEventListener('click', () => { offsetActual += 15; cargarNoticias(); });
+            btnPrev.addEventListener('click', () => { if (offsetActual >= 15) { offsetActual -= 15; cargarNoticias(); } });
+            
+            btnSearch.addEventListener('click', () => {
+                busquedaActual = searchInput.value.trim();
+                offsetActual = 0;
+                viendoFavoritos = false; // Si busca, nos salimos de la vista favoritos
+                paginacionContainer.style.display = 'flex';
+                btnFavoritos.innerHTML = '⭐ Mis Favoritos';
+                btnFavoritos.className = "bg-yellow-500 text-white px-4 py-2 rounded-lg hover:bg-yellow-600 transition-colors shadow-sm";
+                cargarNoticias();
+            });
+
+            // --- LÓGICA CHAT ---
+            function agregarBurbuja(texto, rol) {
+                const div = document.createElement('div');
+                div.className = rol === 'user' 
+                    ? "bg-slate-800 text-white p-3 rounded-lg text-sm self-end max-w-[85%]" 
+                    : "bg-blue-50 text-slate-700 p-3 rounded-lg text-sm self-start max-w-[85%] border border-blue-100";
+                div.innerText = texto;
+                chatHistory.appendChild(div);
+                chatHistory.scrollTop = chatHistory.scrollHeight;
+            }
+
+            async function enviarMensaje() {
+                const mensaje = chatInput.value.trim();
+                if (!mensaje) return;
+
+                // Capturar contexto de noticias marcadas
+                let contextoSeleccionado = "";
+                document.querySelectorAll('.news-cb:checked').forEach(cb => {
+                    contextoSeleccionado += `[${cb.dataset.titulo}]: ${cb.dataset.contenido}\n`;
+                });
+
+                agregarBurbuja(mensaje, 'user');
+                chatInput.value = '';
+                btnSend.disabled = true;
+                btnSend.innerHTML = '⏳ Pensando...'; // Spinner/Indicador de carga
+
+                try {
+                    const response = await fetch(`${API_BASE}/chat`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ mensaje: mensaje, modelo: modelSelector.value, contexto: contextoSeleccionado })
+                    });
+                    const data = await response.json();
+                    
+                    if (response.ok) {
+                        agregarBurbuja(data.respuesta, 'bot');
+                    } else {
+                        agregarBurbuja(`❌ Error del servidor: ${data.detail}`, 'bot');
+                    }
+                } catch (error) {
+                    agregarBurbuja(`❌ Error de red: ${error.message}`, 'bot');
+                } finally {
+                    btnSend.disabled = false;
+                    btnSend.innerHTML = 'Enviar';
+                }
+            }
+
+            btnSend.addEventListener('click', enviarMensaje);
+            btnClear.addEventListener('click', async () => {
+                await fetch(`${API_BASE}/chat/limpiar`, { method: 'POST' });
+                chatHistory.innerHTML = '<div class="bg-blue-50 p-3 rounded-lg text-sm text-slate-700 self-start">Historial limpio. ¿De qué hablamos?</div>';
+            });
+
+            // Arrancar
+            cargarNoticias();
+        });
+    </script>
+</body>
+</html>
