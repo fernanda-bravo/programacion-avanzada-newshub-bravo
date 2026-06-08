@@ -42,27 +42,31 @@ class BioBioChileSource(NewsSource):
                 # 1. Hacemos la petición a la API
                 response = await client.get(url)
                 response.raise_for_status()
-                
-                # 2. AQUÍ ESTÁ LA VARIABLE 'data' QUE FALTABA
                 data = response.json()
                 
-                # 3. Extraemos la lista
-                items = data if isinstance(data, list) else data.get('noticias', [])
+                # 2. Extraemos la lista (tolerante a múltiples formatos de Bío Bío)
+                if isinstance(data, list):
+                    items = data
+                else:
+                    # Buscamos en 'noticias', 'posts', 'data', etc.
+                    items = data.get('noticias') or data.get('posts') or data.get('data') or data.get('items') or []
                 
-                # 4. Limitamos a 15 noticias y limpiamos el HTML
+                # 3. Limitamos a 15 noticias y limpiamos el HTML
                 for item in items[:15]:
-                    contenido_crudo = item.get('post_content', '')
+                    # 4. Buscamos el contenido usando los nombres de Portada o Buscador
+                    contenido_crudo = item.get('post_content') or item.get('content') or item.get('contenido') or ''
                     contenido_limpio = re.sub(r'<[^>]+>', ' ', contenido_crudo).strip()
                     
                     if not contenido_limpio:
-                        contenido_limpio = item.get('post_excerpt', '')
+                        contenido_limpio = item.get('post_excerpt') or item.get('excerpt') or item.get('resumen') or ''
 
                     noticias.append(Noticia(
-                        id=str(item.get('ID', 'N/A')),
-                        titulo=item.get('post_title', 'Sin título'),
-                        url=item.get('post_URL_https', ''),
+                        # Hacemos lo mismo con los campos del modelo
+                        id=str(item.get('ID') or item.get('id') or 'N/A'),
+                        titulo=item.get('post_title') or item.get('title') or item.get('titulo') or 'Sin título',
+                        url=item.get('post_URL_https') or item.get('url') or item.get('link') or '',
                         contenido=contenido_limpio, 
-                        fecha=item.get('post_date', '')
+                        fecha=item.get('post_date') or item.get('date') or item.get('fecha') or ''
                     ))
         except Exception as e:
             raise NewsAPIError(f"Error al conectar con BioBio: {str(e)}")
